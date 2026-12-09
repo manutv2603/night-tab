@@ -1,5 +1,5 @@
 // Night Tab service worker: network first, cached copy when offline.
-const C = 'night-tab-v1';
+const C = 'night-tab-v2';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

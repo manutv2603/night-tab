@@ -236,7 +236,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, setDoc, onSnapshot, collection, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getDatabase, ref, set, update, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCnytSPVIWwE3O7atjBO6bNZPfw4nVlCLI",
@@ -244,11 +244,14 @@ const firebaseConfig = {
   projectId: "night-tab",
   storageBucket: "night-tab.firebasestorage.app",
   messagingSenderId: "23423999090",
-  appId: "1:23423999090:web:6e1fcab522c8bc9a3ff6eb"
+  appId: "1:23423999090:web:6e1fcab522c8bc9a3ff6eb",
+  databaseURL: "https://night-tab-default-rtdb.europe-west1.firebasedatabase.app"
 };
 const fb = initializeApp(firebaseConfig);
 const auth = getAuth(fb);
-const fs = getFirestore(fb);
+const rdb = getDatabase(fb);
+const R = p => ref(rdb, p);
+const arr = x => Array.isArray(x) ? x.filter(Boolean) : Object.values(x || {});
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -304,15 +307,15 @@ function liveData(){return{uid,name:myName,active:!!me.active,start:me.start||0,
 function saveMe(){
   if(!uid)return;
   me.at=Date.now();const data=liveData();
-  setDoc(doc(fs,'users',uid,'private','live'),data).catch(fail('Could not save. Check your connection.'));
-  if(crew)setDoc(doc(fs,'crews',crew,'live',uid),data).catch(fail('Could not update your crew.'));
+  set(R('users/'+uid+'/live'),data).catch(fail('Could not save. Check your connection.'));
+  if(crew)set(R('crews/'+crew+'/live/'+uid),data).catch(fail('Could not update your crew.'));
 }
 function saveProf(p){
   prof={...(prof||{}),...p};
-  setDoc(doc(fs,'users',uid,'private','profile'),p,{merge:true}).catch(fail('Could not save your profile.'));
+  update(R('users/'+uid+'/profile'),p).catch(fail('Could not save your profile.'));
   if(me.active)saveMe();
 }
-function saveNight(n){setDoc(doc(fs,'users',uid,'nights',String(n.start)),n).catch(fail('Could not save the night.'))}
+function saveNight(n){set(R('users/'+uid+'/nights/'+n.start),n).catch(fail('Could not save the night.'))}
 
 /* ---------- actions ---------- */
 function startNight(){me={active:true,start:Date.now(),ate,drinks:[],at:0};saveMe();render()}
@@ -333,11 +336,11 @@ function endNight(){
 }
 function newCode(){const a='abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789',r=new Uint32Array(12);crypto.getRandomValues(r);return Array.from(r,x=>a[x%a.length]).join('')}
 function joinCrew(c){
-  if(crew&&crew!==c&&me.active)setDoc(doc(fs,'crews',crew,'live',uid),{...liveData(),active:false}).catch(()=>{});
+  if(crew&&crew!==c&&me.active)set(R('crews/'+crew+'/live/'+uid),{...liveData(),active:false}).catch(()=>{});
   saveProf({crew:c});setCrew(c);if(me.active)saveMe();
 }
 function leaveCrew(){
-  if(crew)setDoc(doc(fs,'crews',crew,'live',uid),{...liveData(),active:false,drinks:[]}).catch(()=>{});
+  if(crew)set(R('crews/'+crew+'/live/'+uid),{...liveData(),active:false,drinks:[]}).catch(()=>{});
   saveProf({crew:null});setCrew(null);leaveArm=0;render();toast('You left the crew');
 }
 const inviteUrl=()=>location.origin+location.pathname+'#join='+crew;
@@ -501,7 +504,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode==='i
 function setCrew(c){
   c=c||null;if(c===crew)return;
   crew=c;if(liveSub){liveSub();liveSub=null}live={};
-  if(crew)liveSub=onSnapshot(collection(fs,'crews',crew,'live'),q=>{live={};q.forEach(d=>{live[d.id]=d.data()});render()},fail('Could not load your crew.'));
+  if(crew)liveSub=onValue(R('crews/'+crew+'/live'),s=>{live={};const v=s.val()||{};for(const id in v)live[id]={...v[id],drinks:arr(v[id].drinks)};render()},fail('Could not load your crew.'));
 }
 function handleJoin(){
   if(!pendingJoin||!uid)return;
@@ -511,15 +514,15 @@ function handleJoin(){
 function startData(){
   let got=false;const tm=setTimeout(()=>{if(!got)toast('Still loading. Check your connection.')},10000);
   const ok=()=>{got=true;clearTimeout(tm)};
-  subs.push(onSnapshot(doc(fs,'users',uid,'private','profile'),s=>{ok();
-    if(s.exists()){prof=s.data();setCrew(prof.crew)}else prof=null;
+  subs.push(onValue(R('users/'+uid+'/profile'),s=>{ok();
+    prof=s.exists()?s.val():null;setCrew(prof&&prof.crew);
     if(mode!=='in'){mode='in';handleJoin()}
-    if(!hasProf(prof)&&!s.metadata.fromCache&&$('#prof').hidden)openProf(true);
+    if(!hasProf(prof)&&$('#prof').hidden)openProf(true);
     render()},fail('Could not load your profile.')));
-  subs.push(onSnapshot(doc(fs,'users',uid,'private','live'),s=>{ok();
-    if(s.exists()){const m=s.data();if((m.at||0)>=(me.at||0))me={...m,drinks:[...(m.drinks||[])]}}
+  subs.push(onValue(R('users/'+uid+'/live'),s=>{ok();
+    if(s.exists()){const m=s.val();if((m.at||0)>=(me.at||0))me={...m,drinks:arr(m.drinks)}}
     render()},fail('Could not load tonight.')));
-  subs.push(onSnapshot(query(collection(fs,'users',uid,'nights'),orderBy('start','desc'),limit(150)),q=>{nights=q.docs.map(d=>d.data());render()},fail('Could not load history.')));
+  subs.push(onValue(R('users/'+uid+'/nights'),s=>{nights=Object.values(s.val()||{}).map(n=>({...n,drinks:arr(n.drinks)}));render()},fail('Could not load history.')));
 }
 onAuthStateChanged(auth,u=>{
   subs.forEach(f=>f());subs=[];setCrew(null);crew=null;
